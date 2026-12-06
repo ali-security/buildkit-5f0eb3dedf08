@@ -131,6 +131,14 @@ func TestParseGitRef(t *testing.T) {
 			},
 		},
 		{
+			ref: "https://github.com/docker/docker.git#:../../myfolder/",
+			expected: &GitRef{
+				Remote:    "https://github.com/docker/docker.git",
+				ShortName: "docker",
+				SubDir:    "myfolder",
+			},
+		},
+		{
 			ref:      "./.git",
 			expected: nil,
 		},

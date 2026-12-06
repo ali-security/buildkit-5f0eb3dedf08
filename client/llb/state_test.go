@@ -267,6 +267,46 @@ func TestPlatformFromImageWithMerge(t *testing.T) {
 	require.Nil(t, vtx.Platform)
 }
 
+func TestGitSubdirNormalized(t *testing.T) {
+	t.Parallel()
+
+	const remote = "git://github.com/moby/buildkit.git"
+	cases := []struct {
+		ref      string
+		expected string
+	}{
+		{ref: "", expected: remote},
+		{ref: "main", expected: remote + "#main"},
+		{ref: "main:subdir", expected: remote + "#main:subdir"},
+		{ref: "main:subdir/", expected: remote + "#main:subdir"},
+		{ref: "main:../../escape", expected: remote + "#main:escape"},
+		{ref: "main:dir/../../escape", expected: remote + "#main:escape"},
+		{ref: "main:/absolute/path", expected: remote + "#main:absolute/path"},
+		{ref: "main:../", expected: remote + "#main"},
+		{ref: ":../../escape", expected: remote + "#:escape"},
+	}
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.ref, func(t *testing.T) {
+			t.Parallel()
+
+			def, err := Git("https://github.com/moby/buildkit.git", tc.ref).Marshal(context.TODO())
+			require.NoError(t, err)
+
+			m, arr := parseDef(t, def.Def)
+			dgst, idx := last(t, arr)
+			require.Equal(t, 0, idx)
+
+			vtx, ok := m[dgst]
+			require.Equal(t, true, ok)
+
+			src, ok := vtx.Op.(*pb.Op_Source)
+			require.Equal(t, true, ok)
+			require.Equal(t, tc.expected, src.Source.Identifier)
+		})
+	}
+}
+
 func getEnvHelper(t *testing.T, s State, k string) (string, bool) {
 	t.Helper()
 	v, ok, err := s.GetEnv(context.TODO(), k)

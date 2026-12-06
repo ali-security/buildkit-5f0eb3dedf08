@@ -516,7 +516,7 @@ func (gs *gitSourceHandler) Snapshot(ctx context.Context, g session.Group) (out 
 		}
 	}()
 
-	subdir := path.Clean(gs.src.Subdir)
+	subdir := path.Join("/", gs.src.Subdir)
 	if subdir == "/" {
 		subdir = "."
 	}
@@ -591,6 +591,14 @@ func (gs *gitSourceHandler) Snapshot(ctx context.Context, g session.Group) (out 
 			return nil, errors.Wrapf(err, "failed to checkout remote %s", urlutil.RedactCredentials(gs.src.Remote))
 		}
 		if subdir != "." {
+			// subdir is rooted, so cleaning it with the OS path rules also
+			// drops any leading ".." that only shows up after converting
+			// separators (e.g. backslashes on Windows).
+			subdir = filepath.Clean(filepath.FromSlash(subdir))
+			if err := validateDirsOnly(cd, subdir); err != nil {
+				return nil, errors.Wrapf(err, "invalid subdir %v", subdir)
+			}
+
 			d, err := os.Open(filepath.Join(cd, subdir))
 			if err != nil {
 				return nil, errors.Wrapf(err, "failed to open subdir %v", subdir)
@@ -783,4 +791,42 @@ func gitCLI(opts ...gitutil.Option) *gitutil.GitCLI {
 		}),
 	}, opts...)
 	return gitutil.NewGitCLI(opts...)
+}
+
+// validateDirsOnly checks that the given subpath in the repository
+// only contains directories without any symlinks or files.
+func validateDirsOnly(root string, subpath string) error {
+	rel := filepath.Clean(subpath)
+	rel = strings.TrimPrefix(rel, string(filepath.Separator))
+	if rel == "" || rel == "." {
+		return nil
+	}
+
+	fi, err := os.Stat(root)
+	if err != nil {
+		return errors.Wrapf(err, "failed to open root %q", root)
+	}
+	if !fi.IsDir() {
+		return errors.Errorf("git root %q is not a directory", root)
+	}
+
+	// Walk every path component from the root and lstat it without following
+	// symlinks. Every component is checked before descending into it, so a
+	// symlink can never redirect the lookup outside of the root.
+	p := ""
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." || part == ".." {
+			return errors.Errorf("git subpath %q contains invalid component %q", subpath, part)
+		}
+		p = filepath.Join(p, part)
+
+		fi, err = os.Lstat(filepath.Join(root, p))
+		if err != nil {
+			return errors.Wrapf(err, "failed to lstat %q", p)
+		}
+		if !fi.IsDir() {
+			return errors.Errorf("git subpath %q contains non-directory %q", subpath, p)
+		}
+	}
+	return nil
 }
