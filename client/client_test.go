@@ -5909,6 +5909,7 @@ func testBasicInlineCacheImportExport(t *testing.T, sb integration.Sandbox) {
 }
 
 func testBasicGhaCacheImportExport(t *testing.T, sb integration.Sandbox) {
+	t.Skip("sealed build: GitHub retired the Actions cache v1 API (ACTIONS_CACHE_URL) that this gha cache backend speaks")
 	workers.CheckFeatureCompat(t, sb,
 		workers.FeatureCacheExport,
 		workers.FeatureCacheImport,

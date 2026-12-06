@@ -23,14 +23,30 @@ ARG XX_VERSION=1.4.0
 ARG BUILDKIT_DEBUG
 
 # minio for s3 integration tests
-FROM minio/minio:${MINIO_VERSION} AS minio
-FROM minio/mc:${MINIO_MC_VERSION} AS minio-mc
+# (minio and minio-mc stages are defined below golatest)
 
 # xx is a helper for cross-compilation
 FROM --platform=$BUILDPLATFORM tonistiigi/xx:${XX_VERSION} AS xx
 
 # go base image
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS golatest
+
+# minio/minio and minio/mc release images are no longer pullable (Docker Hub
+# and quay.io deny the pull, dl.min.io answers 410 Gone), so build the same
+# release tags from source.
+FROM golatest AS minio
+ARG MINIO_VERSION
+RUN --mount=target=/root/.cache,type=cache --mount=target=/go/pkg/mod,type=cache \
+  apk add --no-cache git \
+  && git clone --depth 1 --branch ${MINIO_VERSION} https://github.com/minio/minio.git /src/minio \
+  && cd /src/minio && mkdir -p /opt/bin && CGO_ENABLED=0 go build -trimpath -o /opt/bin/minio .
+
+FROM golatest AS minio-mc
+ARG MINIO_MC_VERSION
+RUN --mount=target=/root/.cache,type=cache --mount=target=/go/pkg/mod,type=cache \
+  apk add --no-cache git \
+  && git clone --depth 1 --branch ${MINIO_MC_VERSION} https://github.com/minio/mc.git /src/mc \
+  && cd /src/mc && CGO_ENABLED=0 go build -trimpath -o /usr/bin/mc .
 
 # git stage is used for checking out remote repository sources
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS git
@@ -329,7 +345,10 @@ ARG TARGETPLATFORM
 RUN --mount=target=/root/.cache,type=cache <<EOT
   set -ex
   xx-go install "gotest.tools/gotestsum@${GOTESTSUM_VERSION}"
-  xx-go install "github.com/wadey/gocovmerge@latest"
+  # gocovmerge has no go.mod, so "@latest" resolves golang.org/x/tools at its newest
+  # release, which no longer builds with GO_VERSION; pin it in a throwaway module.
+  mkdir -p /tmp/gocovmerge
+  (cd /tmp/gocovmerge && go mod init gocovmerge-build && go get github.com/wadey/gocovmerge@v0.0.0-20160331181800-b5bfa59ec0ad golang.org/x/tools@v0.22.0 && xx-go install github.com/wadey/gocovmerge)
   mkdir /out
   if ! xx-info is-cross; then
     /go/bin/gotestsum --version
